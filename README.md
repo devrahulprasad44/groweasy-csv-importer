@@ -1,8 +1,9 @@
 # GrowEasy AI CSV Lead Importer
 
-An AI-powered CSV importer that ingests lead exports in **any** column layout — Facebook Lead Ads, Google Ads, real estate CRMs, sales reports, or manually built spreadsheets — and maps them into GrowEasy's fixed CRM schema using Claude.
+An AI-powered CSV importer that ingests lead exports in **any** column layout — Facebook Lead Ads, Google Ads, real estate CRMs, sales reports, or manually built spreadsheets — and maps them into GrowEasy's fixed CRM schema using Gemini.
 
 Built for the GrowEasy Software Developer assignment.
+
 
 ---
 
@@ -22,8 +23,9 @@ Built for the GrowEasy Software Developer assignment.
                                                 │ 3. batched requests
                                                 ▼
                                         ┌──────────────┐
-                                        │  Claude API  │  Maps arbitrary columns →
-                                        │ (Anthropic)  │  fixed CRM schema, per batch
+                                        │  Gemini API  │  Maps arbitrary columns →
+                                        │    (Google)  │  fixed CRM schema, per batch
+
                                         └──────┬───────┘
                                                 │ 4. structured JSON
                                                 ▼
@@ -42,8 +44,10 @@ Built for the GrowEasy Software Developer assignment.
 **Why this design:**
 - The frontend never touches the AI directly — the API key lives only on the backend.
 - CSV preview is instant (client-side parse) so users see their data before anything is sent anywhere.
-- Rows are sent to Claude in batches (default 15 rows/batch) rather than one giant request, which keeps prompts small, makes partial failures recoverable (a bad batch doesn't sink the whole import), and enables retries per batch.
+Rows are sent to Gemini in batches (default 15 rows/batch) rather than one giant request, which keeps prompts small, makes partial failures recoverable (a bad batch doesn't sink the whole import), and enables retries per batch.
+
 - The AI is only asked to do the ambiguous part — semantic field mapping. Deterministic validation (enum checking, date sanity, keep/skip logic) happens in code, not in the prompt, so results are consistent even if the model is slightly inconsistent between batches.
+
 
 ---
 
@@ -80,7 +84,8 @@ groweasy-csv-importer/
 
 ### Prerequisites
 - Node.js 18+
-- An Anthropic API key ([console.anthropic.com](https://console.anthropic.com))
+- A Google Gemini API key ([Google AI Studio](https://aistudio.google.com/))
+
 
 ### 1. Backend
 
@@ -88,13 +93,15 @@ groweasy-csv-importer/
 cd backend
 npm install
 cp .env.example .env
-# edit .env and set ANTHROPIC_API_KEY=sk-ant-...
+# edit .env and set GEMINI_API_KEY=YOUR_KEY...
+
 npm run dev        # or: npm start
 ```
 
 Backend runs on `http://localhost:4000`. Health check: `GET /health`.
 
 ### 2. Frontend
+
 
 ```bash
 cd frontend
@@ -115,8 +122,9 @@ Open `http://localhost:3000`, drop in a CSV with any column names, preview it, h
 ## Running with Docker
 
 ```bash
-cp backend/.env.example backend/.env   # set your ANTHROPIC_API_KEY here
-ANTHROPIC_API_KEY=sk-ant-... docker compose up --build
+cp backend/.env.example backend/.env   # set your GEMINI_API_KEY here
+GEMINI_API_KEY=YOUR_KEY docker compose up --build
+
 ```
 
 Frontend: `http://localhost:3000`. Backend: `http://localhost:4000`.
@@ -181,7 +189,8 @@ This repo is structured as two independently deployable services.
 **Backend → Railway / Render:**
 1. New service from this repo, root directory `backend`.
 2. Build command: `npm install`. Start command: `npm start`.
-3. Set env vars: `ANTHROPIC_API_KEY`, `FRONTEND_ORIGIN` (your deployed frontend URL), `CLAUDE_MODEL` (optional), `PORT` (usually auto-set by the platform).
+3. Set env vars: `GEMINI_API_KEY`, `FRONTEND_ORIGIN` (your deployed frontend URL), `GEMINI_MODEL` (optional), `PORT` (usually auto-set by the platform).
+
 
 **Frontend → Vercel:**
 1. New project from this repo, root directory `frontend`.

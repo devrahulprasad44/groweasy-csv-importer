@@ -8,8 +8,9 @@ services:
       - "4000:4000"
     environment:
       - PORT=4000
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - CLAUDE_MODEL=${CLAUDE_MODEL:-claude-sonnet-4-6}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-1.5-pro}
+
       - FRONTEND_ORIGIN=http://localhost:3000
       - BATCH_SIZE=${BATCH_SIZE:-15}
       - MAX_RETRIES=${MAX_RETRIES:-3}

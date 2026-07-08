@@ -1,15 +1,15 @@
-const Anthropic = require("@anthropic-ai/sdk");
 const {
   CRM_FIELDS,
   CRM_STATUS_VALUES,
   DATA_SOURCE_VALUES,
 } = require("../utils/crmSchema");
 
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
-const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-4-6";
 const BATCH_SIZE = parseInt(process.env.BATCH_SIZE || "15", 10);
 const MAX_RETRIES = parseInt(process.env.MAX_RETRIES || "3", 10);
+
+// Gemini expects API key in the request (server-side only).
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-1.5-pro";
 
 const SYSTEM_PROMPT = `You are a data-mapping engine for GrowEasy CRM. You convert arbitrary, messy lead-export CSV rows (from Facebook Lead Ads, Google Ads, real-estate CRMs, manual spreadsheets, etc.) into a fixed CRM schema.
 
@@ -49,25 +49,31 @@ ${JSON.stringify(rows, null, 2)}`;
 }
 
 function extractJsonArray(text) {
-  // Strip markdown fences defensively, in case the model adds them despite instructions.
+  // Defensively handle accidental markdown fences.
   const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenceMatch ? fenceMatch[1] : text;
+
   const start = candidate.indexOf("[");
   const end = candidate.lastIndexOf("]");
   if (start === -1 || end === -1 || end < start) {
     throw new Error("Model response did not contain a JSON array.");
   }
-  return JSON.parse(candidate.slice(start, end + 1));
+
+  const jsonText = candidate.slice(start, end + 1);
+  return JSON.parse(jsonText);
 }
+
 
 function sanitizeRecord(raw) {
   const record = {};
+
   for (const field of CRM_FIELDS) {
     let value = raw[field];
     if (value === undefined || value === null || value === "") {
       record[field] = null;
       continue;
     }
+
     value = String(value).replace(/\r?\n/g, " ").trim();
     record[field] = value === "" ? null : value;
   }
@@ -78,6 +84,7 @@ function sanitizeRecord(raw) {
   if (record.data_source && !DATA_SOURCE_VALUES.includes(record.data_source)) {
     record.data_source = null;
   }
+
   if (record.created_at) {
     const parsed = new Date(record.created_at);
     if (isNaN(parsed.getTime())) {
@@ -88,26 +95,58 @@ function sanitizeRecord(raw) {
   return record;
 }
 
-async function callClaudeWithRetry(rows, batchIndex) {
+async function callGeminiWithRetry(rows, batchIndex) {
+  if (!GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is not set.");
+  }
+
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    GEMINI_MODEL
+  )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+  const systemPart = { text: SYSTEM_PROMPT };
+
   let lastError;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const response = await client.messages.create({
-        model: MODEL,
-        max_tokens: 4096,
-        system: SYSTEM_PROMPT,
-        messages: [{ role: "user", content: buildUserPrompt(rows) }],
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            { role: "user", parts: [systemPart, { text: buildUserPrompt(rows) }] },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            topP: 0.95,
+            maxOutputTokens: 4096,
+          },
+        }),
       });
 
-      const textBlock = response.content.find((b) => b.type === "text");
-      if (!textBlock) throw new Error("No text content returned by model.");
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = data?.error?.message || data?.error?.status || res.statusText;
+        throw new Error(msg || `Gemini request failed with status ${res.status}`);
+      }
 
-      const parsed = extractJsonArray(textBlock.text);
+      const text = data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text)
+        .filter(Boolean)
+        .join("");
+
+      if (!text) {
+        throw new Error("No text content returned by Gemini.");
+      }
+
+      const parsed = extractJsonArray(text);
       if (!Array.isArray(parsed) || parsed.length !== rows.length) {
         throw new Error(
           `Expected ${rows.length} records, got ${Array.isArray(parsed) ? parsed.length : typeof parsed}.`
         );
       }
+
       return parsed;
     } catch (err) {
       lastError = err;
@@ -117,13 +156,12 @@ async function callClaudeWithRetry(rows, batchIndex) {
       }
     }
   }
-  throw new Error(
-    `Batch ${batchIndex} failed after ${MAX_RETRIES} attempts: ${lastError.message}`
-  );
+
+  throw new Error(`Batch ${batchIndex} failed after ${MAX_RETRIES} attempts: ${lastError.message}`);
 }
 
 /**
- * Extracts CRM records from raw CSV rows using Claude, in batches.
+ * Extracts CRM records from raw CSV rows using Gemini, in batches.
  * Returns { imported, skipped, failedBatches }.
  */
 async function extractCrmRecords(rows, { onBatchComplete } = {}) {
@@ -139,11 +177,12 @@ async function extractCrmRecords(rows, { onBatchComplete } = {}) {
   for (let b = 0; b < batches.length; b++) {
     const batch = batches[b];
     try {
-      const results = await callClaudeWithRetry(batch, b + 1);
+      const results = await callGeminiWithRetry(batch, b + 1);
 
       results.forEach((raw, idx) => {
         const originalRow = batch[idx];
         const record = sanitizeRecord(raw);
+
         const hasEmail = !!record.email;
         const hasMobile = !!record.mobile_without_country_code;
 
@@ -158,7 +197,6 @@ async function extractCrmRecords(rows, { onBatchComplete } = {}) {
       });
     } catch (err) {
       failedBatches.push({ batchIndex: b + 1, rows: batch, error: err.message });
-      // Every row in a fully-failed batch is reported as skipped, with the reason surfaced.
       batch.forEach((row) => {
         skipped.push({ originalRow: row, reason: `AI extraction failed: ${err.message}` });
       });
@@ -173,3 +211,4 @@ async function extractCrmRecords(rows, { onBatchComplete } = {}) {
 }
 
 module.exports = { extractCrmRecords };
+

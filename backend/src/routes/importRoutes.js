@@ -35,11 +35,12 @@ router.post("/preview", upload.single("file"), (req, res) => {
 router.post("/confirm", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded." });
-    if (!process.env.ANTHROPIC_API_KEY) {
+    if (!process.env.GEMINI_API_KEY) {
       return res.status(500).json({
-        error: "Server misconfiguration: ANTHROPIC_API_KEY is not set.",
+        error: "Server misconfiguration: GEMINI_API_KEY is not set.",
       });
     }
+
 
     const { headers, rows } = parseCsv(req.file.buffer.toString("utf-8"));
 
